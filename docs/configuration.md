@@ -283,16 +283,8 @@ The skill text owns the marker spelling, the tick order, and the reinforcement r
 
 `config/keep-awake` is an optional local, gitignored file that opts this home in to a session-start step keeping the Mac awake; without it the step makes no call and prints nothing.
 It names a launcher on this machine, so it is not inherited by secondmate homes.
-Each line that is not blank and does not start with `#` is `key=value`, and only `launcher` is required:
-
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `launcher` | none | Path of the keep-awake launcher; a leading `~/` means the home directory. |
-| `flags` | `-i` | Single-letter caffeinate-style options passed to every start. |
-| `battery-floor` | `20` | Battery percentage below which nothing is started. |
-| `battery-hold-seconds` | `10800` | Length of the timed hold started on battery at or above the floor. |
-
-An unknown key or malformed value is reported rather than replaced with a default.
+Each line that is not blank and does not start with `#` is `key=value`, and the one key is `launcher`, the path of the keep-awake launcher; a leading `~/` means the home directory.
+Any other key is reported as unknown.
 [`bin/fm-keep-awake.sh`](../bin/fm-keep-awake.sh)'s header owns the launcher interface, when a hold is started, the runtime bound, and the one diagnostic line, while the internal [`bootstrap-diagnostics` skill](../.agents/skills/bootstrap-diagnostics/SKILL.md) owns the response to that line.
 
 ## Secondmate routes (data/secondmates.md)

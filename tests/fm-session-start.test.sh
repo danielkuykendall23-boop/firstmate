@@ -2404,11 +2404,12 @@ make_keep_awake_fixture() {
 dir=$(cd "$(dirname "$0")" && pwd)
 printf '%s\n' "$*" >> "$dir/calls"
 case "${1:-}" in
-  verify)
-    [ -e "$dir/held" ] && { printf 'STATUS=running\nASSERTIONS=active\n'; exit 0; }
+  status|verify)
+    [ -e "$dir/held" ] && { printf 'STATUS=running\nASSERTIONS=active\nMODE=pid\nUNTIL_PID=%s\n' "$(cat "$dir/held")"; exit 0; }
+    [ "$1" = status ] && { printf 'STATUS=stopped\n'; exit 0; }
     exit 1
     ;;
-  start|start-pid) : > "$dir/held"; exit 0 ;;
+  start-pid) printf '%s\n' "$2" > "$dir/held"; exit 0 ;;
 esac
 exit 2
 SH
@@ -2435,7 +2436,7 @@ EOF
     run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
   lock_pid=$(sed -n '1p' "$home/state/.lock")
   [ -n "$lock_pid" ] || fail "the keep-awake fixture's session start took no lock"
-  assert_equals "verify
+  assert_equals "status
 start-pid $lock_pid -i
 verify" "$(cat "$calls")" "a locked start must tie the hold to the lock's session pid and verify it separately"
   assert_not_contains "$out" "KEEP_AWAKE:" "a verified hold must stay silent in the digest"
@@ -2444,10 +2445,10 @@ verify" "$(cat "$calls")" "a locked start must tie the hold to the lock's sessio
     FM_KEEP_AWAKE_PMSET="${calls%/calls}/pmset" \
     env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
     "$SESSION_START" --reemit)
-  assert_equals "verify
+  assert_equals "status
 start-pid $lock_pid -i
 verify
-verify" "$(cat "$calls")" "a context re-emit must check the hold and start nothing when it verifies"
+status" "$(cat "$calls")" "a context re-emit must read the hold's status and start nothing when it is tied to the session"
   assert_not_contains "$reemit" "KEEP_AWAKE:" "a verified hold must stay silent on a re-emit"
 
   pass "a locked session start ties the keep-awake hold to its session and a re-emit only re-verifies it"
