@@ -17,7 +17,7 @@ watching the session, and does not want to exit the mode just by chatting.
 This skill is a thin wrapper.
 Every mechanism below - the daemon, its injection, its busy/composer guards,
 its classification policy, its reliability properties - is owned once by the
-`afk` skill and is IDENTICAL in quiet mode; nothing here restates it.
+`afk` skill in `references/daemon.md` and is IDENTICAL in quiet mode; nothing here restates it.
 The only things quiet mode changes are which mode the flag declares and what
 exits it.
 
@@ -73,6 +73,6 @@ a needs-decision finding keeps the `ask-user-authority` policy.
 Per the issue's own author triage: quiet mode is presentation only.
 Progress, retries, and internal mechanics stay below deck exactly as in away
 mode, but review-ready work, findings, decisions, failures, and credentials
-escalate every time, through the same classification policy `/afk` owns.
+escalate every time, through the same classification policy `/afk` owns in `references/daemon.md`.
 Quiet mode is opt-in and never the unconsented default; only an explicit
 `/quiet` invocation enters it.
