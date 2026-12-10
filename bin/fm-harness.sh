@@ -39,6 +39,17 @@
 #                                        so a caller that knows the terminal's foreground
 #                                        process group can keep a backgrounded process out
 #                                        of the selection.
+#        fm-harness.sh plan <operation> [<scenario>] --harness <name>
+#                                        print, one absolute path per line, the
+#                                        harness-adapters reference pages to load for
+#                                        that operation and scenario (default
+#                                        "default"): its common references, then the
+#                                        harness reference. The harness-adapter-routing-v1
+#                                        object in .agents/skills/harness-adapters/SKILL.md
+#                                        is the only source; this parses it. An unknown
+#                                        operation or scenario exits 2 naming the valid
+#                                        ones; a harness the object does not list is
+#                                        unverified and exits 1 naming the verified ones.
 # config/secondmate-harness format: a single line "<harness> [<model>] [<effort>]",
 # whitespace-separated. A bare "<harness>" (today's format) behaves exactly as before:
 # harness only, no model/effort. Only the first non-empty, non-comment line is parsed.
@@ -496,8 +507,81 @@ validate_native_effort() {
   return 1
 }
 
+# Print the reference plan the harness-adapter-routing-v1 object selects. Paths
+# resolve against the skill directory, per that page's path contract.
+adapter_plan() {
+  local operation='' scenario=default harness='' positional=0 skill_dir routing verdict tag value line
+  local usage='usage: fm-harness.sh plan <operation> [<scenario>] --harness <name>'
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --harness)
+        [ "$#" -ge 2 ] || { echo "error: --harness needs a harness name; $usage" >&2; return 2; }
+        harness=$2
+        shift 2
+        ;;
+      -*) echo "error: unknown plan option '$1'; $usage" >&2; return 2 ;;
+      *)
+        case "$positional" in
+          0) operation=$1 ;;
+          1) scenario=$1 ;;
+          *) echo "error: plan takes one operation and at most one scenario; $usage" >&2; return 2 ;;
+        esac
+        positional=$((positional + 1))
+        shift
+        ;;
+    esac
+  done
+  skill_dir="$(cd "$SCRIPT_DIR/.." && pwd)/.agents/skills/harness-adapters"
+  command -v jq >/dev/null 2>&1 || { echo "error: plan needs jq to read $skill_dir/SKILL.md" >&2; return 1; }
+  routing=$(awk '
+    /^```json harness-adapter-routing-v1$/ { capture = 1; next }
+    capture && /^```$/ { exit }
+    capture { print }
+  ' "$skill_dir/SKILL.md" 2>/dev/null)
+  # One pass yields either the first failed selection, tagged with its valid
+  # choices, or the plan itself.
+  verdict=$(printf '%s\n' "$routing" | jq -r --arg op "$operation" --arg sc "$scenario" --arg h "$harness" --arg dir "$skill_dir" '
+    if (.operations | type) != "object" or (.harnesses | type) != "object" then error("malformed")
+    elif (.operations | has($op)) | not then "operation\t" + (.operations | keys_unsorted | join(" "))
+    elif (.operations[$op] | has($sc)) | not then "scenario\t" + (.operations[$op] | keys_unsorted | join(" "))
+    elif (.harnesses | has($h)) | not then "harness\t" + (.harnesses | keys_unsorted | join(" "))
+    else (.operations[$op][$sc][], .harnesses[$h]) | "path\t" + $dir + "/" + .
+    end
+  ' 2>/dev/null) && [ -n "$verdict" ] || {
+    echo "error: no readable harness-adapter-routing-v1 object in $skill_dir/SKILL.md" >&2
+    return 1
+  }
+  tag=${verdict%%$'\t'*}
+  value=${verdict#*$'\t'}
+  case "$tag" in
+    operation)
+      echo "error: unknown operation '$operation'; valid operations: $value; $usage" >&2
+      return 2
+      ;;
+    scenario)
+      echo "error: unknown scenario '$scenario' for operation '$operation'; valid scenarios: $value" >&2
+      return 2
+      ;;
+    harness)
+      if [ -z "$harness" ]; then
+        echo "error: plan needs --harness <name>; verified harnesses: $value; $usage" >&2
+        return 2
+      fi
+      echo "error: unknown harness '$harness'; it is not a verified adapter and firstmate never dispatches on one; verified harnesses: $value" >&2
+      return 1
+      ;;
+  esac
+  while IFS= read -r line; do
+    [ -r "${line#path$'\t'}" ] || { echo "error: routing target is unreadable: ${line#path$'\t'}" >&2; return 1; }
+  done <<EOF
+$verdict
+EOF
+  printf '%s\n' "$verdict" | sed "s/^path$(printf '\t')//"
+}
+
 case "${1:-}" in
   validate-native-effort) shift; validate_native_effort "$@" ;;
+  plan) shift; adapter_plan "$@" ;;
   ancestry)
     case "${2:-}" in
       ''|*[!0-9]*) [ -z "${2:-}" ] || { echo "error: ancestry takes a numeric pid" >&2; exit 2; } ;;

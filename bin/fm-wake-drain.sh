@@ -6,6 +6,18 @@
 # newer branch outcome, OPEN DECISIONS, and captain-call record divergence,
 # then assert liveness.
 #
+# Usage: fm-wake-drain.sh                 present this actor's claimed rows
+#        fm-wake-drain.sh --ack-last      acknowledge, after handling, exactly what
+#                                         this actor's last WAKE_ACK_REQUIRED line named
+#        fm-wake-drain.sh --ack-through SEQUENCE --recovery-generation GENERATION
+#                                         the same acknowledgement with explicit values
+# A drain that prints WAKE_ACK_REQUIRED records that line's sequence, generation,
+# and the actor's presented-row claim in state/.wake-ack-last-<actor> under the
+# queue lock; presentation itself never acknowledges. --ack-last replays exactly
+# those values through the --ack-through path, and refuses, naming the remedy,
+# when nothing is recorded, when an acknowledgement of either form already
+# covered that presentation, or when the actor's presented rows changed since.
+#
 # Keep sequence-bound row consumption independent from generation-bound episode
 # retirement; docs/watcher-continuity.md owns the recovery contract.
 # FM_STATUS_PRESENTATION_LOCK_TIMEOUT sets the positive whole-second wait for
@@ -32,8 +44,14 @@ RECOVERY_MARKER="$STATE/.watcher-down"
 RECOVERY_MARKER_TOKEN=
 RECOVERY_ACK_REQUIRED=false
 RECOVERY_ACK_MOVED=false
+ACK_MODE=
 ACK_THROUGH=
 ACK_GENERATION=
+ACK_RECORDED=false
+ACK_RECORD_STATUS=
+ACK_RECORD_CUTOFF=
+ACK_RECORD_GENERATION=
+ACK_RECORD_CLAIM=
 ACK_REMOVED=0
 PRESENTED_MAX=0
 ACK_FINGERPRINTS=
@@ -67,6 +85,13 @@ ACTOR=$(fm_lease_actor) || exit 2
 ELIGIBLE_ROWS_FILE="$STATE/.branch-eligible-rows"
 ELIGIBLE_OWNER_FILE="$STATE/.branch-eligible-owner"
 MAIN_ROWS_FILE="$STATE/.main-eligible-rows"
+if [ "$ACTOR" = branch ]; then
+  ACTOR_ROWS_FILE=$ELIGIBLE_ROWS_FILE
+else
+  ACTOR_ROWS_FILE=$MAIN_ROWS_FILE
+fi
+ACK_RECORD="$STATE/.wake-ack-last-$ACTOR"
+ACK_RECORD_VERSION=fm-wake-ack-last-v1
 
 rows_file_valid() { fm_wake_grant_rows_valid "$1"; }
 
@@ -193,9 +218,119 @@ presented_max_row() { # <rows-file>
   fi
 }
 
+# --- last-presentation record (--ack-last) -----------------------------------
+# One line, tab-separated, per actor:
+#   fm-wake-ack-last-v1 <presented|acknowledged> <cutoff> <generation> <claim>
+# <claim> is the actor's presented-row claim file joined by commas ("-" when
+# absent or empty). It binds the record to the exact rows that presentation
+# left claimed: an acknowledgement or a republished branch grant changes the
+# claim, so a record from an earlier prompt can never act on later rows.
+presented_claim() {
+  awk '{ printf "%s%s", (NR > 1 ? "," : ""), $0 } END { if (NR == 0) printf "-"; printf "\n" }' \
+    "$ACTOR_ROWS_FILE" 2>/dev/null || printf -- '-\n'
+}
+
+# 0 with ACK_RECORD_* set, 1 when no record exists, 2 when it is unreadable.
+read_ack_record() {
+  local version extra
+  ACK_RECORD_STATUS= ACK_RECORD_CUTOFF= ACK_RECORD_GENERATION= ACK_RECORD_CLAIM=
+  [ -e "$ACK_RECORD" ] || [ -L "$ACK_RECORD" ] || return 1
+  [ -f "$ACK_RECORD" ] && [ ! -L "$ACK_RECORD" ] || return 2
+  IFS=$'\t' read -r version ACK_RECORD_STATUS ACK_RECORD_CUTOFF ACK_RECORD_GENERATION ACK_RECORD_CLAIM extra \
+    < "$ACK_RECORD" || return 2
+  [ "$version" = "$ACK_RECORD_VERSION" ] && [ -z "$extra" ] && [ -n "$ACK_RECORD_CLAIM" ] || return 2
+  case "$ACK_RECORD_STATUS" in presented|acknowledged) ;; *) return 2 ;; esac
+  case "$ACK_RECORD_CUTOFF" in ''|*[!0-9]*) return 2 ;; esac
+  case "$ACK_RECORD_GENERATION" in ''|*[!A-Za-z0-9._-]*) return 2 ;; esac
+}
+
+write_ack_record_locked() {  # <status> <cutoff> <generation> <claim>
+  DRAIN_TMP=$(mktemp "$ACK_RECORD.tmp.XXXXXX") || { DRAIN_TMP=; return 1; }
+  if printf '%s\t%s\t%s\t%s\t%s\n' "$ACK_RECORD_VERSION" "$1" "$2" "$3" "$4" > "$DRAIN_TMP" \
+    && chmod 0600 "$DRAIN_TMP" \
+    && _fm_atomic_replace "$DRAIN_TMP" "$ACK_RECORD"; then
+    DRAIN_TMP=
+    return 0
+  fi
+  rm -f -- "$DRAIN_TMP"
+  DRAIN_TMP=
+  return 1
+}
+
+# Record what this presentation's WAKE_ACK_REQUIRED line names. A record that
+# cannot be written never fails the drain: the stale one is dropped and the
+# line names only the explicit form.
+record_presentation_locked() {  # <cutoff> <generation>
+  if write_ack_record_locked presented "$1" "$2" "$(presented_claim)"; then
+    ACK_RECORDED=true
+    return 0
+  fi
+  rm -f -- "$ACK_RECORD" 2>/dev/null || true
+  printf 'wake drain: this presentation could not be recorded for --ack-last (check that %s is writable); acknowledge it with the --ack-through form below\n' \
+    "$STATE" >&2
+}
+
+print_ack_required() {  # <cutoff> <generation>
+  if [ "$ACK_RECORDED" = true ]; then
+    printf 'WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-last, equivalent to bin/fm-wake-drain.sh --ack-through %s --recovery-generation %s\n' \
+      "$1" "$2" >&2
+  else
+    printf 'WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through %s --recovery-generation %s\n' \
+      "$1" "$2" >&2
+  fi
+}
+
+# Resolve --ack-last to the exact values the last WAKE_ACK_REQUIRED line named,
+# or refuse with the remedy. Runs under the queue lock and before the
+# acknowledgement re-claims anything, so the claim comparison sees the rows
+# exactly as presentation, or a later acknowledgement, left them.
+resolve_ack_last_locked() {
+  local rc=0
+  read_ack_record || rc=$?
+  case "$rc" in
+    0) ;;
+    1)
+      echo "wake drain: --ack-last refused: no drain presentation is on record here; run bin/fm-wake-drain.sh, handle what it presents, then run bin/fm-wake-drain.sh --ack-last" >&2
+      return 1
+      ;;
+    *)
+      echo "wake drain: --ack-last refused: the last-presentation record $ACK_RECORD is unreadable; run bin/fm-wake-drain.sh and acknowledge with the WAKE_ACK_REQUIRED command it prints" >&2
+      return 1
+      ;;
+  esac
+  if [ "$ACK_RECORD_STATUS" != presented ]; then
+    echo "wake drain: --ack-last refused: the last presented drain is already acknowledged; run bin/fm-wake-drain.sh to present anything newer" >&2
+    return 1
+  fi
+  if [ "$(presented_claim)" != "$ACK_RECORD_CLAIM" ]; then
+    echo "wake drain: --ack-last refused: the rows the last drain presented have changed since; run bin/fm-wake-drain.sh, handle what it presents, then run bin/fm-wake-drain.sh --ack-last" >&2
+    return 1
+  fi
+  ACK_THROUGH=$ACK_RECORD_CUTOFF
+  ACK_GENERATION=$ACK_RECORD_GENERATION
+}
+
+# Once an acknowledgement of either form covered the recorded presentation
+# (its cutoff reaches the recorded one under the same generation), mark it
+# acknowledged so --ack-last never replays it. A failed mark is only reported:
+# the rows are already consumed, and the changed claim still refuses a replay.
+mark_presentation_acknowledged_locked() {
+  read_ack_record || return 0
+  [ "$ACK_RECORD_STATUS" = presented ] \
+    && [ "$ACK_RECORD_CUTOFF" -le "$ACK_THROUGH" ] \
+    && [ "$ACK_RECORD_GENERATION" = "$ACK_GENERATION" ] || return 0
+  write_ack_record_locked acknowledged "$ACK_RECORD_CUTOFF" "$ACK_RECORD_GENERATION" "$ACK_RECORD_CLAIM" \
+    || echo "wake drain: acknowledged, but the last-presentation record could not be marked acknowledged" >&2
+}
+
 case "${1:-}" in
   '') ;;
+  --ack-last)
+    [ "$#" -eq 1 ] || { echo "wake drain: --ack-last takes no arguments" >&2; exit 2; }
+    ACK_MODE=last
+    ;;
   --ack-through)
+    ACK_MODE=through
     ACK_THROUGH=${2:-}
     case "$ACK_THROUGH" in ''|*[!0-9]*) echo "wake drain: invalid acknowledgement sequence" >&2; exit 2 ;; esac
     [ "${3:-}" = --recovery-generation ] \
@@ -204,7 +339,7 @@ case "${1:-}" in
     case "$ACK_GENERATION" in ''|*[!A-Za-z0-9._-]*) echo "wake drain: invalid recovery generation" >&2; exit 2 ;; esac
     [ "$#" -eq 4 ] || { echo "wake drain: unexpected acknowledgement arguments" >&2; exit 2; }
     ;;
-  *) echo "usage: fm-wake-drain.sh [--ack-through SEQUENCE --recovery-generation GENERATION]" >&2; exit 2 ;;
+  *) echo "usage: fm-wake-drain.sh [--ack-last | --ack-through SEQUENCE --recovery-generation GENERATION]" >&2; exit 2 ;;
 esac
 
 [ "$ACTOR" != branch ] || require_branch_eligible_rows || exit 1
@@ -640,7 +775,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-if [ -n "$ACK_THROUGH" ]; then
+if [ -n "$ACK_MODE" ]; then
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"
 elif fm_lock_acquire_wait_bounded "$FM_WAKE_QUEUE_LOCK" "$PRESENTATION_LOCK_TIMEOUT"; then
   :
@@ -659,7 +794,10 @@ reclaim_stale_branch_grant_locked || exit 1
 [ "$ACTOR" != main ] || retire_unconsumable_rows_locked
 [ "$ACTOR" != branch ] || require_branch_eligible_rows || exit 1
 
-if [ -n "$ACK_THROUGH" ]; then
+if [ -n "$ACK_MODE" ]; then
+  if [ "$ACK_MODE" = last ]; then
+    resolve_ack_last_locked || exit 1
+  fi
   if [ "$ACTOR" = branch ]; then
     PRESENTED_MAX=$(presented_max_row "$ELIGIBLE_ROWS_FILE") || exit 1
   else
@@ -749,6 +887,7 @@ if [ -n "$ACK_THROUGH" ]; then
   else
     consume_actor_rows_locked "$MAIN_ROWS_FILE" "$ACK_THROUGH" || exit 1
   fi
+  mark_presentation_acknowledged_locked
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   DRAIN_LOCK_HELD=false
   if [ "$ACK_REMOVED" -eq 0 ] && [ "$PRESENTED_MAX" -gt "$ACK_THROUGH" ]; then
@@ -791,11 +930,14 @@ if [ ! -s "$FM_WAKE_QUEUE" ]; then
       ;;
     pending:handling:*|announced:handling:*) RECOVERY_ACK_REQUIRED=true ;;
   esac
+  if [ "$RECOVERY_ACK_REQUIRED" = true ]; then
+    record_presentation_locked 0 "${RECOVERY_MARKER_TOKEN##*:}"
+  fi
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   DRAIN_LOCK_HELD=false
   (print_status_presentation) || true
   if [ "$RECOVERY_ACK_REQUIRED" = true ]; then
-    printf 'WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 0 --recovery-generation %s\n' "${RECOVERY_MARKER_TOKEN##*:}" >&2
+    print_ack_required 0 "${RECOVERY_MARKER_TOKEN##*:}"
   fi
   assert_watcher_liveness
   exit 0
@@ -844,11 +986,6 @@ fm_recovery_marker_begin_handling "$RECOVERY_MARKER" || {
 RECOVERY_MARKER_TOKEN=$FM_RECOVERY_MARKER_TOKEN
 
 DRAIN_VIEW_TMP=$(mktemp "$STATE/.wake-queue.actor-view.XXXXXX") || exit 1
-if [ "$ACTOR" = branch ]; then
-  ACTOR_ROWS_FILE=$ELIGIBLE_ROWS_FILE
-else
-  ACTOR_ROWS_FILE=$MAIN_ROWS_FILE
-fi
 awk -F '\t' -v seqs="$ACTOR_ROWS_FILE" '
   BEGIN { while ((getline line < seqs) > 0) keep[line]=1 }
   NF >= 5 && ($2 in keep)
@@ -871,10 +1008,10 @@ case "$RECOVERY_MARKER_TOKEN" in
   pending:*|announced:*|acked:*) ;;
   *) echo "wake drain: durable wakes have no recovery generation" >&2; exit 1 ;;
 esac
+record_presentation_locked "$ACK_THROUGH" "${RECOVERY_MARKER_TOKEN##*:}"
 fm_lock_release "$FM_WAKE_QUEUE_LOCK"
 DRAIN_LOCK_HELD=false
-printf 'WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through %s --recovery-generation %s\n' \
-  "$ACK_THROUGH" "${RECOVERY_MARKER_TOKEN##*:}" >&2
+print_ack_required "$ACK_THROUGH" "${RECOVERY_MARKER_TOKEN##*:}"
 
 (print_status_presentation "$RAW_ROWS") || true
 assert_watcher_liveness
