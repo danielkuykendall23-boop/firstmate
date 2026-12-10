@@ -1,0 +1,52 @@
+# isolated state: FM_STATE_OVERRIDE=<tmp>/state, HOME/FM_HOME=<tmp>
+## 1. --ack-last before any drain
+$ bin/fm-wake-drain.sh --ack-last
+wake drain: --ack-last refused: no drain presentation is on record here; run bin/fm-wake-drain.sh, handle what it presents, then run bin/fm-wake-drain.sh --ack-last
+[exit 1]
+
+## 2. drain presents two rows
+$ bin/fm-wake-drain.sh
+1796921998	1	check	alpha	check: alpha
+1796921998	2	check	beta	check: beta
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-last, equivalent to bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 35533.1796921998.vPIoJv
+[exit 0]
+
+## a row arrives after presentation
+--- queue before ack (seq kind key):
+1	check	alpha
+2	check	beta
+3	check	gamma
+--- record:
+fm-wake-ack-last-v1	presented	2	35533.1796921998.vPIoJv	1,2
+## 3. --ack-last
+$ bin/fm-wake-drain.sh --ack-last
+[exit 0]
+
+--- queue after ack:
+3	check	gamma
+## 4. repeat --ack-last
+$ bin/fm-wake-drain.sh --ack-last
+wake drain: --ack-last refused: the last presented drain is already acknowledged; run bin/fm-wake-drain.sh to present anything newer
+[exit 1]
+
+## 5. extra arguments
+$ bin/fm-wake-drain.sh --ack-last 5
+wake drain: --ack-last takes no arguments
+[exit 2]
+
+## 6. drain, acknowledge with the explicit form, then --ack-last
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-last, equivalent to bin/fm-wake-drain.sh --ack-through 3 --recovery-generation 35533.1796921998.vPIoJv
+$ bin/fm-wake-drain.sh --ack-through 3 --recovery-generation 35533.1796921998.vPIoJv
+[exit 0]
+
+$ bin/fm-wake-drain.sh --ack-last
+wake drain: --ack-last refused: the last presented drain is already acknowledged; run bin/fm-wake-drain.sh to present anything newer
+[exit 1]
+
+## 7. corrupt record
+$ bin/fm-wake-drain.sh --ack-last
+wake drain: --ack-last refused: the last-presentation record <tmp>/state/.wake-ack-last-main is unreadable; run bin/fm-wake-drain.sh and acknowledge with the WAKE_ACK_REQUIRED command it prints
+[exit 1]
+
+--- queue (delta must remain):
+4	check	delta

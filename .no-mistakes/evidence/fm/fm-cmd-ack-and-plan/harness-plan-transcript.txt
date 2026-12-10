@@ -1,0 +1,58 @@
+$ bin/fm-harness.sh plan start --harness claude
+<repo>/.agents/skills/harness-adapters/references/common/dispatch.md
+<repo>/.agents/skills/harness-adapters/references/common/model-and-effort.md
+<repo>/.agents/skills/harness-adapters/references/harness/claude.md
+[exit 0]
+
+$ bin/fm-harness.sh plan start --harness omp
+<repo>/.agents/skills/harness-adapters/references/common/dispatch.md
+<repo>/.agents/skills/harness-adapters/references/common/model-and-effort.md
+<repo>/.agents/skills/harness-adapters/references/harness/omp.md
+[exit 0]
+
+$ bin/fm-harness.sh plan recover --harness codex
+error: unknown operation 'recover'; valid operations: start trust skill interrupt exit resume recovery primary model-effort verify; usage: fm-harness.sh plan <operation> [<scenario>] --harness <name>
+[exit 2]
+
+$ bin/fm-harness.sh plan start no-such-scenario --harness claude
+error: unknown scenario 'no-such-scenario' for operation 'start'; valid scenarios: default trust-dialog
+[exit 2]
+
+$ bin/fm-harness.sh plan no-such-op --harness claude
+error: unknown operation 'no-such-op'; valid operations: start trust skill interrupt exit resume recovery primary model-effort verify; usage: fm-harness.sh plan <operation> [<scenario>] --harness <name>
+[exit 2]
+
+$ bin/fm-harness.sh plan start
+error: plan needs --harness <name>; verified harnesses: claude codex opencode pi pi-signed grok kimi cursor gemini muse rovo omp agy; usage: fm-harness.sh plan <operation> [<scenario>] --harness <name>
+[exit 2]
+
+$ bin/fm-harness.sh plan start --harness unknown
+error: unknown harness 'unknown'; it is not a verified adapter and firstmate never dispatches on one; verified harnesses: claude codex opencode pi pi-signed grok kimi cursor gemini muse rovo omp agy
+[exit 1]
+
+$ bin/fm-harness.sh plan start --harness made-up
+error: unknown harness 'made-up'; it is not a verified adapter and firstmate never dispatches on one; verified harnesses: claude codex opencode pi pi-signed grok kimi cursor gemini muse rovo omp agy
+[exit 1]
+
+$ bin/fm-harness.sh plan start --bogus
+error: unknown plan option '--bogus'; usage: fm-harness.sh plan <operation> [<scenario>] --harness <name>
+[exit 2]
+
+## every printed path exists:
+yes
+$ bin/fm-harness.sh plan recovery replacement-secondmate --harness pi
+<repo>/.agents/skills/harness-adapters/references/common/control-and-recovery.md
+<repo>/.agents/skills/harness-adapters/references/common/dispatch.md
+<repo>/.agents/skills/harness-adapters/references/common/model-and-effort.md
+<repo>/.agents/skills/harness-adapters/references/common/primary-hooks.md
+<repo>/.agents/skills/harness-adapters/references/harness/pi.md
+[exit 0]
+
+$ bin/fm-harness.sh plan start trust-dialog --harness codex
+<repo>/.agents/skills/harness-adapters/references/common/control-and-recovery.md
+<repo>/.agents/skills/harness-adapters/references/harness/codex.md
+[exit 0]
+
+$ bin/fm-harness.sh  (own-harness detection still works)
+claude
+[exit 0]
