@@ -1,0 +1,24 @@
+$ bin/fm-doc-audience-check.sh
+fm-doc-audience-check: ok surfaces=110 local_links=472
+exit=0
+
+$ bash tests/fm-documentation-audiences.test.sh
+ok - documentation inventory classifies every maintained prose surface exactly once
+ok - classification, setup routing, and maintained-prose scope fail safely
+ok - required documentation owner pointers cannot silently disappear
+ok - local links resolve while dates, versions, commands, and incident prose remain semantically reviewed
+exit=
+
+# relative links in afk skill files
+OK  .agents/skills/afk/references/daemon.md -> ../../../../docs/herdr-backend.md
+OK  .agents/skills/afk/references/daemon.md -> ../../../../docs/tmux-backend.md
+1:# afk: the away daemon
+5:## Entering: `/afk [words]`
+17:## The daemon, where it still runs
+21:### Operational prefix contract
+29:### Busy-guard and composer guard
+56:### Submit model
+72:### Classification policy
+106:### Injection hardening
+157:### Stale-artifact lifecycle
+162:### Reliability properties
