@@ -1,0 +1,11 @@
+$ /tmp/fm-ka-live.5ehe/launcher stop
+STATUS=stopped
+$ FM_HOME=/tmp/fm-ka-live.5ehe/home bin/fm-keep-awake.sh ensure --session-pid 68484
+exit=0
+--- launcher calls
+12:50:41 status
+12:50:41 start-pid 68484 -i
+12:50:42 verify
+--- assertion
+   pid 835(caffeinate): [0x0008218a000188ab] 00:00:00 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
+	Details: caffeinate asserting on behalf of Process ID 68484

@@ -1,0 +1,22 @@
+# disposable session stand-in pid 6562 (sleep 600)
+$ bin/fm-keep-awake.sh ensure --session-pid 6562
+exit=0
+12:50:54 status
+12:50:54 start-pid 6562 -i
+12:50:54 verify
+--- assertion while session alive
+   pid 6592(caffeinate): [0x00082196000188e0] 00:00:00 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
+	Details: caffeinate asserting on behalf of Process ID 6562
+
+# S6: another session (pid 68484) starts on mains while hold is tied to 6562
+$ bin/fm-keep-awake.sh ensure --session-pid 68484
+KEEP_AWAKE: not ensured - an existing hold tied to pid 6562 rather than this session is active on mains and can end before the session does; rerun /Users/danielkuykendall/.no-mistakes/worktrees/6ada68ffd386/01M9GGEGHV6Q8BXHXXXGBTNTTY/bin/fm-keep-awake.sh ensure --session-pid 68484 after it ends, or stop it by hand with /tmp/fm-ka-live.5ehe/launcher stop and rerun
+exit=1
+--- launcher calls
+12:50:54 status
+
+# S5: session ends: kill 6562
+--- caffeinate 6592 alive?
+no, exited with the session
+--- assertion for pid 6592:
+none

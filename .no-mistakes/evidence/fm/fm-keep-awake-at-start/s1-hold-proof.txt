@@ -1,0 +1,19 @@
+--- state/.lock anchor
+68484
+  PID COMM
+68484 claude
+--- launcher calls
+12:50:19 status
+12:50:19 start-pid 68484 -i
+12:50:20 verify
+12:50:20 status
+--- launcher status
+STATUS=running
+ASSERTIONS=active
+MODE=pid
+UNTIL_PID=68484
+--- pmset -g assertions (this hold)
+   pid 89818(caffeinate): [0x000821740001888d] 00:00:07 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
+	Details: caffeinate asserting on behalf of Process ID 68484
+--- KEEP_AWAKE lines in digest:
+0

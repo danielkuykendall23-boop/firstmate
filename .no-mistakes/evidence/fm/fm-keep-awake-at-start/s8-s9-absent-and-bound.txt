@@ -1,0 +1,12 @@
+# S8: config/keep-awake absent
+$ FM_HOME=/tmp/fm-ka-live.5ehe/home bin/fm-keep-awake.sh ensure --session-pid 68484
+exit=0 output-bytes-above=none
+--- launcher calls:
+(end)
+
+# S9: launcher that hangs (sleep 30) is cut off inside the 6s bound
+$ time FM_HOME=/tmp/fm-ka-live.5ehe/home2 bin/fm-keep-awake.sh ensure --session-pid 68484
+KEEP_AWAKE: not ensured - launcher status did not finish inside the 6s bound; rerun /Users/danielkuykendall/.no-mistakes/worktrees/6ada68ffd386/01M9GGEGHV6Q8BXHXXXGBTNTTY/bin/fm-keep-awake.sh ensure --session-pid 68484, and if it repeats run /tmp/fm-ka-live.5ehe/hang status to inspect
+exit=1 elapsed=6s
+leftover hang sleeps:
+none

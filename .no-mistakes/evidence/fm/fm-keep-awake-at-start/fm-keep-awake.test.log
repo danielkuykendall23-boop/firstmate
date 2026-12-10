@@ -1,0 +1,17 @@
+ok - no hold on mains power gives status, start-pid tied to the session, then a separate verify
+ok - a hold tied to this session's pid on mains is silent and starts nothing
+ok - a timer hold on mains prints the line and calls neither start nor stop
+ok - a hold tied to another pid on mains prints the line
+ok - an existing timer hold on battery is accepted silently
+ok - battery above the floor starts a timed hold and verifies it
+ok - battery below the floor starts nothing and prints the line
+ok - a missing launcher prints the line
+ok - an absent config makes no call and prints nothing
+ok - a hanging launcher is cut off inside the bound
+ok - a launcher that only says running passes nothing
+ok - a failed start carries the launcher's reason
+ok - a host that is not macOS prints the one skip line
+ok - an invalid config prints the line without calling the launcher
+ok - a dead session pid on mains starts nothing
+# fm-keep-awake.test.sh: all assertions passed
+rc=0
