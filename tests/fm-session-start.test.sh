@@ -2389,6 +2389,123 @@ EOF
   pass "--reemit re-verifies lock ownership and keeps repair ownership with whoever holds it"
 }
 
+# --- keep-awake step (bin/fm-keep-awake.sh) -----------------------------------
+
+# make_keep_awake_fixture <home> <fakebin>: opt the home in with a fake launcher
+# that records each call and verifies only after a start, and a fake power
+# reader on mains. Echoes the call log path. The suite exports
+# FM_KEEP_AWAKE_PMSET per run, never globally.
+make_keep_awake_fixture() {
+  local home=$1 fakebin=$2 dir
+  dir="${fakebin%/*}/keep-awake"
+  mkdir -p "$dir"
+  cat > "$dir/launcher" <<'SH'
+#!/usr/bin/env bash
+dir=$(cd "$(dirname "$0")" && pwd)
+printf '%s\n' "$*" >> "$dir/calls"
+case "${1:-}" in
+  verify)
+    [ -e "$dir/held" ] && { printf 'STATUS=running\nASSERTIONS=active\n'; exit 0; }
+    exit 1
+    ;;
+  start|start-pid) : > "$dir/held"; exit 0 ;;
+esac
+exit 2
+SH
+  cat > "$dir/pmset" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "Now drawing from 'AC Power'"
+SH
+  chmod +x "$dir/launcher" "$dir/pmset"
+  printf 'launcher=%s\n' "$dir/launcher" > "$home/config/keep-awake"
+  printf '%s\n' "$dir/calls"
+}
+
+test_keep_awake_locked_start_ties_hold_to_session_and_reemit_keeps_it() {
+  local rec root home fakebin calls out reemit lock_pid
+  rec=$(new_world keep-awake-locked)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  calls=$(make_keep_awake_fixture "$home" "$fakebin")
+
+  out=$(FM_FAKE_HARNESS_PID=$$ FM_KEEP_AWAKE_PMSET="${calls%/calls}/pmset" \
+    run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  lock_pid=$(sed -n '1p' "$home/state/.lock")
+  [ -n "$lock_pid" ] || fail "the keep-awake fixture's session start took no lock"
+  assert_equals "verify
+start-pid $lock_pid -i
+verify" "$(cat "$calls")" "a locked start must tie the hold to the lock's session pid and verify it separately"
+  assert_not_contains "$out" "KEEP_AWAKE:" "a verified hold must stay silent in the digest"
+
+  reemit=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
+    FM_KEEP_AWAKE_PMSET="${calls%/calls}/pmset" \
+    env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    "$SESSION_START" --reemit)
+  assert_equals "verify
+start-pid $lock_pid -i
+verify
+verify" "$(cat "$calls")" "a context re-emit must check the hold and start nothing when it verifies"
+  assert_not_contains "$reemit" "KEEP_AWAKE:" "a verified hold must stay silent on a re-emit"
+
+  pass "a locked session start ties the keep-awake hold to its session and a re-emit only re-verifies it"
+}
+
+test_keep_awake_failure_is_one_bootstrap_line_and_startup_continues() {
+  local rec root home fakebin calls out bootstrap_section
+  rec=$(new_world keep-awake-missing)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  calls=$(make_keep_awake_fixture "$home" "$fakebin")
+  rm -f "${calls%/calls}/launcher"
+
+  out=$(FM_FAKE_HARNESS_PID=$$ FM_KEEP_AWAKE_PMSET="${calls%/calls}/pmset" \
+    run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  bootstrap_section=$(printf '%s\n' "$out" | awk '/^BOOTSTRAP$/{flag=1;next}/^WAKE QUEUE$/{flag=0}flag')
+  assert_contains "$bootstrap_section" "KEEP_AWAKE: not ensured - launcher ${calls%/calls}/launcher is missing or not executable" \
+    "a missing launcher must print its line in the BOOTSTRAP section"
+  [ "$(printf '%s\n' "$out" | grep -c '^KEEP_AWAKE:')" -eq 1 ] \
+    || fail "a keep-awake failure must print exactly one line: $out"
+  assert_contains "$out" "NEXT STEP" "a keep-awake failure must not stop the rest of the digest"
+
+  pass "a keep-awake failure is one BOOTSTRAP line and the digest still completes"
+}
+
+test_keep_awake_read_only_and_absent_config_make_no_call() {
+  local rec root home fakebin calls out holder_pid
+  rec=$(new_world keep-awake-quiet)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  calls=$(make_keep_awake_fixture "$home" "$fakebin")
+
+  sleep 300 &
+  holder_pid=$!
+  printf '%s\n' "$holder_pid" > "$home/state/.lock"
+  out=$(FM_KEEP_AWAKE_PMSET="${calls%/calls}/pmset" \
+    run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  kill "$holder_pid" 2>/dev/null || true
+  wait "$holder_pid" 2>/dev/null || true
+  assert_contains "$out" "READ-ONLY SESSION" "the read-only fixture did not refuse the lock"
+  assert_absent "$calls" "a lock-refused read-only session must not call the keep-awake launcher"
+  assert_not_contains "$out" "KEEP_AWAKE:" "a read-only session must not report keep-awake"
+
+  rm -f "$home/state/.lock" "$home/config/keep-awake"
+  out=$(FM_FAKE_HARNESS_PID=$$ FM_KEEP_AWAKE_PMSET="${calls%/calls}/pmset" \
+    run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_absent "$calls" "a home without config/keep-awake must not call the launcher"
+  assert_not_contains "$out" "KEEP_AWAKE:" "a home without config/keep-awake must print nothing about it"
+
+  pass "a read-only session and a home without config/keep-awake make no keep-awake call"
+}
+
 # --- fleet-state digest: no in-flight tasks ----------------------------------
 
 test_fleet_digest_empty_fleet() {
@@ -2721,6 +2838,9 @@ test_backlog_compact_tasks_axi_omits_bodies_and_keeps_metadata
 test_backlog_queued_bound_discloses_its_remainder
 test_backlog_compact_manual_backend_skips_indented_bodies
 test_backlog_compact_tasks_axi_unavailable_uses_manual_fallback
+test_keep_awake_locked_start_ties_hold_to_session_and_reemit_keeps_it
+test_keep_awake_failure_is_one_bootstrap_line_and_startup_continues
+test_keep_awake_read_only_and_absent_config_make_no_call
 test_fleet_digest_empty_fleet
 test_next_step_sources_x_mode_cadence
 test_next_step_afk_delegates_to_daemon

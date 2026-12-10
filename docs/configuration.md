@@ -279,6 +279,22 @@ The flag is per home and is not inherited by secondmate homes, because stow cade
 Only the file's presence is read, so its contents are ignored; remove it to return to the default contract on the next pass.
 The skill text owns the marker spelling, the tick order, and the reinforcement rule.
 
+## Keep awake (config/keep-awake)
+
+`config/keep-awake` is an optional local, gitignored file that opts this home in to a session-start step keeping the Mac awake; without it the step makes no call and prints nothing.
+It names a launcher on this machine, so it is not inherited by secondmate homes.
+Each line that is not blank and does not start with `#` is `key=value`, and only `launcher` is required:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `launcher` | none | Path of the keep-awake launcher; a leading `~/` means the home directory. |
+| `flags` | `-i` | Single-letter caffeinate-style options passed to every start. |
+| `battery-floor` | `20` | Battery percentage below which nothing is started. |
+| `battery-hold-seconds` | `10800` | Length of the timed hold started on battery at or above the floor. |
+
+An unknown key or malformed value is reported rather than replaced with a default.
+[`bin/fm-keep-awake.sh`](../bin/fm-keep-awake.sh)'s header owns the launcher interface, when a hold is started, the runtime bound, and the one diagnostic line, while the internal [`bootstrap-diagnostics` skill](../.agents/skills/bootstrap-diagnostics/SKILL.md) owns the response to that line.
+
 ## Secondmate routes (data/secondmates.md)
 
 Persistent secondmate routes live locally in `data/secondmates.md`.
@@ -1168,6 +1184,8 @@ FM_BACKLOG_ROW_TIMEOUT_SECS=10   # seconds bounding each backlog row read (bin/f
 FM_BOOTSTRAP_DETECT_ONLY=0   # internal/read-only session-start mode: skip bootstrap's mutating sweeps and print advisory TANGLE wording
 FM_BOOTSTRAP_NETWORK=all   # internal session-start phase split: all, skip (local steps only), or only (network steps only); see bin/fm-bootstrap.sh
 FM_STARTUP_NETWORK_TIMEOUT=120   # seconds bounding the deferred inactive-outcome scan plus network checks; hitting it prints an actionable NETWORK_CHECKS line
+FM_KEEP_AWAKE_TIMEOUT=6   # seconds bounding every launcher and power call of the opt-in keep-awake step together; see "Keep awake"
+FM_KEEP_AWAKE_PMSET=/usr/bin/pmset   # power-reader seam for the keep-awake step, read as `<cmd> -g batt`; set only by tests
 FM_TASKS_AXI_COMPATIBLE=   # internal one-hop handoff of an already-computed tasks-axi compatibility verdict (0 or 1); consumed when bin/fm-tasks-axi-lib.sh is sourced
 FM_GUARD_READ_ONLY=0    # internal/read-only guard mode: keep alarms but suppress drain, supervision repair, and checkout repair commands
 FM_GUARD_CONTINUE_LINE='This is a supervision warning only; the guarded operation WILL still run.'   # banner continuation line; fm-send.sh overrides it to name the requested message specifically

@@ -36,6 +36,14 @@
 #                       handoff retry, X-mode artifact writes, fleet sync) also run only when
 #                       locked; the four network sweeps run in the deferred
 #                       stage rather than this synchronous bootstrap section.
+#                       The opt-in keep-awake step (bin/fm-keep-awake.sh, inert
+#                       without config/keep-awake) also runs only when locked,
+#                       on a full start and on --reemit alike, with the lock's
+#                       anchor pid; its one diagnostic line joins this section.
+#                       It lives here rather than in fm-bootstrap.sh because
+#                       only this script knows lock ownership, the re-emit,
+#                       and the session pid, and fm-bootstrap.sh also runs
+#                       standalone where none of those exist.
 #   3. wake-drain     - presents durable wakes and advances recovery handling
 #                       state, so it only runs when locked. The local bounded
 #                       inactive-outcome startup scan runs in the deferred worker.
@@ -695,6 +703,13 @@ else
     FM_BOOTSTRAP_NETWORK=skip FM_TASKS_AXI_COMPATIBLE="$TASKS_AXI_COMPATIBLE" \
       "$SCRIPT_DIR/fm-bootstrap.sh" 2>&1
   )
+fi
+if [ "$READ_ONLY" -eq 0 ]; then
+  KEEP_AWAKE_OUT=$("$SCRIPT_DIR/fm-keep-awake.sh" ensure \
+    --session-pid "$(sed -n '1p' "$STATE/.lock" 2>/dev/null)" 2>&1) || true
+  if [ -n "$KEEP_AWAKE_OUT" ]; then
+    BOOT_OUT=${BOOT_OUT:+$BOOT_OUT$'\n'}$KEEP_AWAKE_OUT
+  fi
 fi
 if [ -n "$BOOT_OUT" ]; then
   printf '%s\n' "$BOOT_OUT"
