@@ -68,11 +68,13 @@ test_ack_last_consumes_exactly_the_presented_rows() {
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/drain.out" 2> "$dir/drain.err" || fail "drain failed"
   read_ack_line "$dir/drain.err"
   [ "$SEQUENCE" = 2 ] || fail "drain named cutoff $SEQUENCE for two presented rows"
-  queued "$state" first && queued "$state" second || fail "presentation consumed rows before acknowledgement"
+  queued "$state" first || fail "presentation consumed the first row before acknowledgement"
+  queued "$state" second || fail "presentation consumed the second row before acknowledgement"
 
   append_wake "$state" check later 'check: queued after presentation' || fail "later append failed"
   compare_forms "$dir" "$SEQUENCE" "$GENERATION"
-  ! queued "$state" first && ! queued "$state" second || fail "--ack-last left a presented row queued"
+  ! queued "$state" first || fail "--ack-last left the first presented row queued"
+  ! queued "$state" second || fail "--ack-last left the second presented row queued"
   queued "$state" later || fail "--ack-last consumed a row queued after the presentation"
 
   expect_refusal "$state" 'already acknowledged' "a repeated --ack-last"
@@ -160,7 +162,8 @@ test_branch_record_cannot_acknowledge_a_republished_grant() {
   FM_STATE_OVERRIDE="$state" FM_SUPERVISION_ACTOR=branch "$DRAIN" --ack-last 2> "$dir/b2-ack.err" \
     || fail "branch --ack-last after its own drain failed: $(cat "$dir/b2-ack.err")"
   ! queued "$state" task-a || fail "branch --ack-last kept its presented row"
-  queued "$state" main-only && queued "$state" task-b || fail "branch --ack-last consumed a row outside its grant"
+  queued "$state" main-only || fail "branch --ack-last consumed a main-owned row"
+  queued "$state" task-b || fail "branch --ack-last consumed a released row outside its grant"
   pass "a branch record never acknowledges a later grant, and acknowledges exactly its own presented grant"
 }
 

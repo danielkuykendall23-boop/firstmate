@@ -233,7 +233,10 @@ presented_claim() {
 # 0 with ACK_RECORD_* set, 1 when no record exists, 2 when it is unreadable.
 read_ack_record() {
   local version extra
-  ACK_RECORD_STATUS= ACK_RECORD_CUTOFF= ACK_RECORD_GENERATION= ACK_RECORD_CLAIM=
+  ACK_RECORD_STATUS=''
+  ACK_RECORD_CUTOFF=''
+  ACK_RECORD_GENERATION=''
+  ACK_RECORD_CLAIM=''
   [ -e "$ACK_RECORD" ] || [ -L "$ACK_RECORD" ] || return 1
   [ -f "$ACK_RECORD" ] && [ ! -L "$ACK_RECORD" ] || return 2
   IFS=$'\t' read -r version ACK_RECORD_STATUS ACK_RECORD_CUTOFF ACK_RECORD_GENERATION ACK_RECORD_CLAIM extra \
